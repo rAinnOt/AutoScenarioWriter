@@ -2,6 +2,9 @@
 
 > **장기기억 AI(MemoryAI) 연구를 위한 실전 일일 시나리오 · 인간 내적 발화(Inner Speech) 작성 및 편집기**  
 > 현재 버전: `v0.1.0-alpha` (한국어 안내 버전)
+>
+> <img width="735" height="1069" alt="스크린샷 2026-11-30 214347" src="https://github.com/user-attachments/assets/7a92e54c-c077-47a0-83ea-c34a02a6f518" />
+
 
 ---
 
