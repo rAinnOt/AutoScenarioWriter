@@ -951,3 +951,215 @@ def delete_episode(filename: str, episode_index: int) -> dict[str, Any]:
         "remaining": len(episodes),
         "removed_title": removed.get("title", ""),
     }
+
+
+# ---------------------------------------------------------------------------
+# Personal AI Assistant Natural-Language Diary CRUD
+# ---------------------------------------------------------------------------
+
+def get_diary_dir(cfg: dict[str, Any] | None = None) -> Path:
+    d = get_output_dir(cfg) / "personal_diary"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _safe_resolve_diary(diary_dir: Path, filename: str) -> Path:
+    clean_name = Path(filename).name
+    if not clean_name or clean_name != filename or not clean_name.endswith(".md"):
+        raise ValueError("올바르지 않은 일기 파일명입니다.")
+    target = (diary_dir / clean_name).resolve()
+    if target.parent != diary_dir.resolve():
+        raise ValueError("허용된 일기 폴더 외부 파일에는 접근할 수 없습니다.")
+    return target
+
+
+def _parse_diary_md(md_text: str, filename: str) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "file": filename,
+        "date": "",
+        "author": "user",
+        "title": "",
+        "mood": "",
+        "converted_scenario_file": "",
+        "content": "",
+        "wish_for_ai": "",
+    }
+    body = md_text
+    fm_match = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", md_text, flags=re.DOTALL)
+    if fm_match:
+        fm_raw, body = fm_match.group(1), fm_match.group(2)
+        try:
+            fm = yaml.safe_load(fm_raw) or {}
+            if isinstance(fm, dict):
+                result["date"] = str(fm.get("date") or "").strip()
+                result["author"] = str(fm.get("author") or "user").strip()
+                result["title"] = str(fm.get("title") or "").strip()
+                moods = fm.get("mood")
+                if isinstance(moods, list):
+                    result["mood"] = ", ".join(str(m).strip() for m in moods if str(m).strip())
+                elif moods:
+                    result["mood"] = str(moods).strip()
+                result["converted_scenario_file"] = str(
+                    fm.get("converted_scenario_file") or ""
+                ).strip()
+        except Exception:
+            pass
+
+    m_content = re.search(r"^#\s+오늘의 일기[^\n]*\n?", body, flags=re.MULTILINE)
+    m_wish = re.search(r"^##\s+AI 비서에게 바라는 점[^\n]*\n?", body, flags=re.MULTILINE)
+
+    if m_content:
+        start = m_content.end()
+        end = m_wish.start() if m_wish else len(body)
+        result["content"] = body[start:end].strip()
+    else:
+        result["content"] = body.strip()
+
+    if m_wish:
+        result["wish_for_ai"] = body[m_wish.end():].strip()
+
+    if not result["date"]:
+        m_date = re.search(r"(\d{4})_(\d{2})_(\d{2})", filename)
+        if m_date:
+            result["date"] = f"{m_date.group(1)}-{m_date.group(2)}-{m_date.group(3)}"
+    return result
+
+
+def list_personal_diaries() -> list[dict[str, Any]]:
+    diary_dir = get_diary_dir()
+    items: list[dict[str, Any]] = []
+    for p in sorted(diary_dir.glob("diary_*.md"), key=lambda x: x.name, reverse=True):
+        try:
+            parsed = _parse_diary_md(p.read_text(encoding="utf-8"), p.name)
+            preview = parsed["content"].replace("\n", " ").strip()
+            if len(preview) > 60:
+                preview = preview[:60] + "..."
+            items.append(
+                {
+                    "file": p.name,
+                    "date": parsed["date"],
+                    "title": parsed["title"] or f"{parsed['date']}의 일기",
+                    "mood": parsed["mood"],
+                    "preview": preview,
+                    "converted_scenario_file": parsed["converted_scenario_file"],
+                }
+            )
+        except Exception:
+            continue
+    return items
+
+
+def load_personal_diary(filename: str) -> dict[str, Any]:
+    diary_dir = get_diary_dir()
+    path = _safe_resolve_diary(diary_dir, filename)
+    if not path.exists():
+        raise FileNotFoundError(f"일기 파일을 찾을 수 없습니다: {filename}")
+    return _parse_diary_md(path.read_text(encoding="utf-8"), path.name)
+
+
+def save_personal_diary(
+    date_iso: str | None = None,
+    title: str = "",
+    mood: str = "",
+    content: str = "",
+    wish_for_ai: str = "",
+    target_filename: str | None = None,
+    convert_with_ai: bool = False,
+) -> dict[str, Any]:
+    """Save a natural-language personal diary entry and optionally convert it via LLM."""
+    content_clean = str(content or "").strip()
+    if not content_clean:
+        raise ValueError("오늘의 일기 내용을 입력해 주세요.")
+
+    cfg = load_config()
+    author = str(cfg.get("defaults", {}).get("author") or "user").strip() or "user"
+    diary_dir = get_diary_dir(cfg)
+
+    iso = (date_iso or dt.date.today().isoformat()).strip()
+    date_slug = iso.replace("-", "_")
+
+    if target_filename:
+        diary_path = _safe_resolve_diary(diary_dir, target_filename)
+        mode = "updated"
+    else:
+        base_path = diary_dir / f"diary_{date_slug}.md"
+        if not base_path.exists():
+            diary_path = base_path
+        else:
+            idx = 2
+            while (diary_dir / f"diary_{date_slug}_{idx:02d}.md").exists():
+                idx += 1
+            diary_path = diary_dir / f"diary_{date_slug}_{idx:02d}.md"
+        mode = "created"
+
+    title_clean = str(title or "").strip() or f"{iso} 나의 하루 일기"
+    moods = [m.strip() for m in str(mood or "").split(",") if m.strip()]
+    moods_yaml = "[" + ", ".join(moods) + "]"
+    wish_clean = str(wish_for_ai or "").strip()
+
+    converted_file = ""
+    scenario_result: dict[str, Any] | None = None
+
+    if convert_with_ai:
+        combined_raw = (
+            f"[제목] {title_clean}\n"
+            f"[기분/감정] {', '.join(moods) if moods else '미지정'}\n"
+            f"[오늘의 일기]\n{content_clean}\n"
+        )
+        if wish_clean:
+            combined_raw += f"\n[AI 비서에게 바라는 점 / 내 속마음]\n{wish_clean}\n"
+
+        draft = draft_episode_with_ai(
+            raw_input=combined_raw,
+            date_iso=iso,
+            include_inner_speech=True,
+        )
+        inner_draft = draft.get("inner_speech_data") or {}
+        if wish_clean:
+            existing_hidden = str(inner_draft.get("hidden_context") or "").strip()
+            inner_draft["hidden_context"] = (
+                f"{wish_clean}\n{existing_hidden}".strip() if existing_hidden else wish_clean
+            )
+        if moods and not inner_draft.get("emotional_tone"):
+            inner_draft["emotional_tone"] = ", ".join(moods)
+        inner_draft["author"] = author
+
+        scenario_result = save_daily_scenario(
+            episode_data=draft,
+            date_iso=iso,
+            inner_speech_data=inner_draft,
+        )
+        converted_file = str(scenario_result.get("json_file") or "")
+
+    md = (
+        f"---\n"
+        f"date: {iso}\n"
+        f"author: {author}\n"
+        f"title: \"{title_clean.replace(chr(34), chr(39))}\"\n"
+        f"mood: {moods_yaml}\n"
+        f"converted_scenario_file: \"{converted_file}\"\n"
+        f"---\n\n"
+        f"# 오늘의 일기\n"
+        f"{content_clean}\n\n"
+        f"## AI 비서에게 바라는 점 / 속마음\n"
+        f"{wish_clean}\n"
+    )
+    diary_path.write_text(md, encoding="utf-8")
+
+    return {
+        "mode": mode,
+        "diary_file": diary_path.name,
+        "diary_path": str(diary_path),
+        "converted_scenario_file": converted_file,
+        "scenario_result": scenario_result,
+    }
+
+
+def delete_personal_diary(filename: str) -> dict[str, Any]:
+    diary_dir = get_diary_dir()
+    path = _safe_resolve_diary(diary_dir, filename)
+    if not path.exists():
+        raise FileNotFoundError(f"일기 파일을 찾을 수 없습니다: {filename}")
+    path.unlink()
+    return {"file": filename, "deleted": True}
+

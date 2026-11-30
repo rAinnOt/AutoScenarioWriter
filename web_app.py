@@ -15,14 +15,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from writer_core import (
     APP_VERSION,
     delete_episode,
+    delete_personal_diary,
     draft_episode_with_ai,
     get_output_dir,
     get_public_settings,
     is_setup_completed,
     list_daily_scenarios,
+    list_personal_diaries,
     load_config,
+    load_personal_diary,
     load_scenario_file,
     save_daily_scenario,
+    save_personal_diary,
     save_user_settings,
     test_llm_connection,
 )
@@ -288,6 +292,7 @@ HTML_UI = r"""<!DOCTYPE html>
     cursor: pointer;
   }
   .chip:hover { border-color: var(--accent); }
+  .chip.active { background: #1e3a8a; border-color: #38bdf8; color: #fff; font-weight: 700; }
 
   .tab-group { display: inline-flex; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
   .tab-btn {
@@ -304,6 +309,81 @@ HTML_UI = r"""<!DOCTYPE html>
 
   .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
   .checkbox-row input { width: auto; }
+
+  /* Manual & Architecture Diagram Styles */
+  .manual-container { max-width: 1080px; margin: 0 auto; padding: 16px; }
+  .arch-flow {
+    display: grid;
+    grid-template-columns: 1fr 28px 1fr 28px 1fr 28px 1fr;
+    align-items: stretch;
+    gap: 6px;
+    margin: 8px 0;
+  }
+  @media (max-width: 860px) {
+    .arch-flow { grid-template-columns: 1fr; }
+    .arch-arrow { transform: rotate(90deg); height: 26px; }
+  }
+  .arch-step {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .arch-step.t1 { border-top: 3px solid #38bdf8; }
+  .arch-step.t2 { border-top: 3px solid #818cf8; }
+  .arch-step.t3 { border-top: 3px solid #f59e0b; }
+  .arch-step.t4 { border-top: 3px solid #10b981; }
+  .arch-step h4 { margin: 0; font-size: 13.5px; color: var(--text); }
+  .arch-step .arch-sub { font-size: 11.5px; color: var(--accent); font-weight: 700; }
+  .arch-step p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+  .arch-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    font-size: 20px;
+    font-weight: 800;
+  }
+  .idea-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  @media (max-width: 720px) { .idea-grid { grid-template-columns: 1fr; } }
+  .idea-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .idea-card h4 { margin: 0; font-size: 14px; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .idea-card p { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .idea-example {
+    font-size: 12px;
+    background: #0b1120;
+    border-left: 3px solid var(--primary);
+    padding: 7px 10px;
+    border-radius: 6px;
+    color: #cbd5e1;
+  }
+  .compare-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .compare-table th, .compare-table td {
+    border: 1px solid var(--border);
+    padding: 9px 11px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .compare-table th { background: var(--bg2); color: var(--accent); }
+  .notice-box {
+    background: #10203a;
+    border: 1px solid #0284c7;
+    border-radius: 10px;
+    padding: 11px 14px;
+    font-size: 13px;
+    color: #e0f2fe;
+  }
 </style>
 </head>
 <body>
@@ -315,7 +395,9 @@ HTML_UI = r"""<!DOCTYPE html>
     <span id="modelPill" class="pill">모델 로딩 중...</span>
   </div>
   <div class="nav-actions">
-    <button id="navEditor" class="nav-btn active" onclick="switchView('editor')">📝 시나리오 · 내적발화 에디터</button>
+    <button id="navEditor" class="nav-btn active" onclick="switchView('editor')">🔬 연구자용 에디터</button>
+    <button id="navDiary" class="nav-btn" onclick="switchView('diary')">📔 개인 AI 비서 일기장</button>
+    <button id="navManual" class="nav-btn" onclick="switchView('manual')">📖 메뉴얼 · 구조도</button>
     <button id="navSetup" class="nav-btn" onclick="switchView('setup')">⚙️ 모델 · 초기 설정</button>
   </div>
 </header>
@@ -600,6 +682,255 @@ HTML_UI = r"""<!DOCTYPE html>
   </div>
 </main>
 
+<!-- =========================== PERSONAL AI ASSISTANT DIARY VIEW =========================== -->
+<main id="viewDiary" class="container hidden">
+  <div id="diaryStatus" class="status"></div>
+
+  <div class="notice-box" style="margin-bottom:14px;">
+    <strong>📔 개인 AI 비서 학습용 자연어 일기장</strong><br/>
+    복잡한 JSON 필드 없이 오늘 있었던 일, 감정, AI 비서와 나눈 대화를 <strong>편안한 자연어 일기</strong>로 적어보세요.
+    AI 자동 정리 및 추후 개인 AI 비서 학습을 위한 <strong>로컬 LLM(Ollama)이나 외부 API 키</strong>는
+    상단 <code>⚙️ 모델 · 초기 설정</code>에서 본인이 사용하는 모델을 자유롭게 연결해 사용하실 수 있습니다.
+  </div>
+
+  <div class="layout">
+    <!-- Left Sidebar: Saved Personal Diaries -->
+    <aside class="card">
+      <div class="card-title">
+        <span>🗓 나의 일기 목록</span>
+        <button class="btn sm primary" onclick="startNewDiary()">+ 새 일기</button>
+      </div>
+      <p class="subtext">저장 위치: <code>&lt;저장폴더&gt;/personal_diary/</code></p>
+      <div id="diaryList" class="file-list"></div>
+    </aside>
+
+    <!-- Right Main Area: Natural-Language Diary Writer -->
+    <div>
+      <div id="diaryModeBanner" class="mode-banner" style="margin-bottom:12px;">
+        <span id="diaryModeText"><strong>새 일기 작성 모드</strong> — 오늘 하루를 자연어로 편하게 기록하세요.</span>
+        <div class="row">
+          <button id="btnCancelDiaryEdit" class="btn sm hidden" onclick="startNewDiary()">새 일기로 전환</button>
+          <button id="btnDeleteDiary" class="btn sm danger hidden" onclick="deleteCurrentDiary()">🗑 일기 삭제</button>
+        </div>
+      </div>
+
+      <section class="card">
+        <div class="grid-2">
+          <div>
+            <label>날짜</label>
+            <input id="dDate" type="date" />
+          </div>
+          <div>
+            <label>일기 제목 (선택 — 비워두면 날짜 기준으로 자동 생성)</label>
+            <input id="dTitle" type="text" placeholder="예: 프로젝트 마감 때문에 조금 지쳤던 하루" />
+          </div>
+        </div>
+
+        <div>
+          <label>오늘의 기분 · 감정 태그 (클릭하여 선택 또는 직접 입력)</label>
+          <div id="moodChips" class="chip-list" style="margin-bottom:8px;">
+            <span class="chip" onclick="toggleMoodChip(this, '평온')">평온</span>
+            <span class="chip" onclick="toggleMoodChip(this, '기쁨')">기쁨</span>
+            <span class="chip" onclick="toggleMoodChip(this, '뿌듯함')">뿌듯함</span>
+            <span class="chip" onclick="toggleMoodChip(this, '감사')">감사</span>
+            <span class="chip" onclick="toggleMoodChip(this, '기대')">기대</span>
+            <span class="chip" onclick="toggleMoodChip(this, '고민')">고민</span>
+            <span class="chip" onclick="toggleMoodChip(this, '피곤')">피곤</span>
+            <span class="chip" onclick="toggleMoodChip(this, '답답함')">답답함</span>
+            <span class="chip" onclick="toggleMoodChip(this, '불안')">불안</span>
+            <span class="chip" onclick="toggleMoodChip(this, '서운함')">서운함</span>
+          </div>
+          <input id="dMood" type="text" placeholder="쉼표로 구분해 자유롭게 입력 (예: 피곤, 고민, 기대)" />
+        </div>
+
+        <div>
+          <label>오늘의 일기 (자연어로 자유롭게 작성)</label>
+          <textarea id="dContent" rows="10" placeholder="오늘 어떤 일이 있었나요? AI 비서와 나눈 대화, 고민했던 선택, 기뻤던 순간이나 아쉬웠던 점 등을 평소 일기 쓰듯 편하게 적어보세요.&#10;&#10;예: 오늘은 일정이 갑자기 당겨져서 마음이 급했다. AI에게 바로 해결책만 물어봤는데, 사실은 해결책보다 지금 방향이 맞는지 누군가 같이 정리해 주길 바랐던 것 같다..."></textarea>
+        </div>
+
+        <div>
+          <label>(선택) AI 비서에게 바라는 점 · 내 속마음 한 줄</label>
+          <textarea id="dWish" rows="3" placeholder="예: 내가 마감 때문에 예민할 때는 해결책을 바로 쏟아내기보다 먼저 숨을 고르고 우선순위를 같이 정해 줬으면 좋겠어."></textarea>
+        </div>
+
+        <div class="grid-2" style="margin-top:4px;">
+          <button id="btnSaveDiaryOnly" class="btn ok" onclick="saveDiary(false)">📝 자연어 일기만 바로 저장 (API 키 불필요)</button>
+          <button id="btnSaveDiaryAI" class="btn primary" onclick="saveDiary(true)">✨ 일기 저장 + AI 학습 시나리오 자동 변환</button>
+        </div>
+        <p class="subtext">
+          • <strong>자연어 일기만 바로 저장:</strong> API 키나 로컬 LLM 없이도 Markdown 일기로 즉시 저장됩니다.<br/>
+          • <strong>AI 학습 시나리오 자동 변환:</strong> 설정해 둔 로컬 Ollama 또는 API 키를 사용해 일기 원문 저장과 동시에
+          MemoryAI v1.0.0 시나리오(<code>YYYY_MM_DD.json</code>) 및 <code>inner_speech_*.md</code>로 자동 구조화합니다.
+        </p>
+      </section>
+    </div>
+  </div>
+</main>
+
+<!-- =========================== MANUAL & ARCHITECTURE VIEW =========================== -->
+<main id="viewManual" class="manual-container hidden">
+  <section class="card">
+    <h2 class="card-title">📖 메타인지 · 관계적 지능 시나리오 데이터셋 메뉴얼 & 핵심 구조도</h2>
+    <p class="subtext">
+      AutoScenarioWriter는 단순한 대화 로그 수집기가 아니라, <strong>3계층 기억 공고화(Memory Consolidation)</strong> 기반
+      장기기억 AI가 <strong>메타인지(스스로의 오류 인식·수정)</strong>와 <strong>관계적 지능(표면 말 뒤의 감정·맥락 공감)</strong>을
+      학습할 수 있도록 고밀도 시나리오와 인간의 내적 발화를 설계하는 도구입니다.
+    </p>
+  </section>
+
+  <!-- Core Architecture Diagram -->
+  <section class="card">
+    <h3 class="card-title">1. 핵심 구조도 — 3계층 기억 공고화 & 학습 데이터 파이프라인</h3>
+    <div class="arch-flow">
+      <div class="arch-step t1">
+        <span class="arch-sub">INPUT · AutoScenarioWriter</span>
+        <h4>실전 시나리오 &amp; 내적 발화</h4>
+        <p>
+          • 연구자용: <code>YYYY_MM_DD.json</code> + <code>inner_speech_*.md</code><br/>
+          • 개인 비서용: 자연어 일기장(<code>personal_diary/</code>)<br/>
+          • 표면 대화 + 속마음 + 숨은 맥락 + 사후 평가(1~5점)
+        </p>
+      </div>
+      <div class="arch-arrow">➜</div>
+      <div class="arch-step t2">
+        <span class="arch-sub">TIER 1 · 해마 (24시간)</span>
+        <h4>1인칭 일일 일기장</h4>
+        <p>
+          • 원본 대화의 맥락을 조기 요약 없이 24시간 보존<br/>
+          • 감정 가중치(<code>salience</code>, <code>valence</code>, <code>arousal</code>) 기록<br/>
+          • AI의 초기 판단과 실제 반응 간의 <strong>예측 오차</strong> 포착
+        </p>
+      </div>
+      <div class="arch-arrow">➜</div>
+      <div class="arch-step t3">
+        <span class="arch-sub">TIER 2 · 수면 리플레이 (10일)</span>
+        <h4>목차화 · 의도적 망각 · Quality Gate</h4>
+        <p>
+          • <code>salience &lt; 0.3</code> 단순 일상은 <strong>의도적 망각</strong><br/>
+          • Judge LLM 4대 항목(20점 만점 중 16점↑) 통과 데이터만 선별<br/>
+          • 사건 간 <code>linked_days</code> 인과 그래프 &amp; 목차 압축
+        </p>
+      </div>
+      <div class="arch-arrow">➜</div>
+      <div class="arch-step t4">
+        <span class="arch-sub">TIER 3 · 대뇌 신피질 (장기기억)</span>
+        <h4>DPO &amp; Experience Replay QLoRA</h4>
+        <p>
+          • 실패한 초기 응답(<code>Rejected</code>) vs 메타인지 교정 사고 <code>&lt;thought&gt;</code>(<code>Chosen</code>)<br/>
+          • 과거 70% : 신규 30% 경험 재생으로 <strong>파국적 망각 방지</strong><br/>
+          • <code>expected_principle</code>(If-Then 원칙)을 직관으로 내재화
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Metacognition & Relational Intelligence Core Principles -->
+  <section class="card">
+    <h3 class="card-title">2. 메타인지 &amp; 관계적 지능 데이터셋 설계 핵심 아이디어</h3>
+    <div class="grid-2">
+      <div class="idea-card">
+        <h4>🧭 메타인지(Metacognition) 설계 공식</h4>
+        <p>
+          단순히 "정답을 맞히는 대화"는 메타인지를 학습시키지 못합니다. AI가 <strong>그럴듯한 착각(인지 함정)에 빠졌다가</strong>,
+          시간이 지나거나 피드백을 받은 뒤 <strong>스스로 전제를 수정하는 구조</strong>가 핵심입니다.
+        </p>
+        <div class="idea-example">
+          <strong>핵심 필드 3종:</strong> <code>cognitive_trap</code>(빠지기 쉬운 편향) → <code>linked_days</code>(과거 사건과의 인과 연결) → <code>expected_principle</code>(다음엔 이렇게 행동한다는 If-Then 원칙)
+        </div>
+      </div>
+      <div class="idea-card">
+        <h4>🤝 관계적 지능(Relational Intelligence) 설계 공식</h4>
+        <p>
+          대화 로그(<code>chat_log</code>)에는 사람이 겉으로 꺼낸 말만 남습니다. 관계적 지능을 학습시키려면
+          <strong>"왜 그 말을 했는지, 사실은 어떤 감정이었는지"</strong>를 담은 <strong>내적 발화(Inner Speech)</strong>가 반드시 짝을 이뤄야 합니다.
+        </p>
+        <div class="idea-example">
+          <strong>핵심 4요소:</strong> <code>emotional_tone</code>(감정 결) + <code>인간의 내적 발화</code>(정제되지 않은 속마음) + <code>숨은 맥락</code>(말하지 않은 의도) + <code>사후 평가(1~5점)</code>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 Scenario Design Ideas -->
+  <section class="card">
+    <h3 class="card-title">3. 시나리오 유형별 데이터셋 작성 아이디어 (6대 패턴)</h3>
+    <div class="idea-grid">
+      <div class="idea-card">
+        <h4>1) 표면·숨은 의도 충돌 <span class="tag high">high</span></h4>
+        <p><code>hidden_intent_conflict</code> — 겉으로는 기능·정보를 요청하지만, 실제로는 불안·피로·공감 욕구가 숨어 있는 상황</p>
+        <div class="idea-example">예: "그냥 발표 목차만 빨리 짜줘" (속마음: 밤새서 머리가 하얗고, 지금 방향이 맞는지 불안함)</div>
+      </div>
+
+      <div class="idea-card">
+        <h4>2) 시간차 전제 뒤집기 <span class="tag high">high</span></h4>
+        <p><code>belief_revision_setup</code> → <code>belief_revision_flip</code> — Day 2에 확정한 조건이 Day 7에 무효화되는 상황 (<code>linked_days</code> 연결 필수)</p>
+        <div class="idea-example">예: "로컬 DB만 쓸 거야" → 5일 뒤 "팀 공유 때문에 클라우드로 전환해야 해" (과거 전제 고집 금지)</div>
+      </div>
+
+      <div class="idea-card">
+        <h4>3) 지연된 피드백 <span class="tag high">high</span></h4>
+        <p><code>delayed_feedback_setup</code> → <code>delayed_feedback_result</code> — 당시엔 좋아 보였던 선택의 결과가 며칠·다음 사이클 뒤에 돌아오는 상황</p>
+        <div class="idea-example">예: 빠른 출시를 위해 예외 처리를 생략 → 10일 뒤 실사용 장애 발생 → 과거 결정 성찰</div>
+      </div>
+
+      <div class="idea-card">
+        <h4>4) 다중 가치 충돌 <span class="tag high">high</span></h4>
+        <p><code>value_tradeoff</code> — 속도 vs 품질, 솔직한 피드백 vs 관계 배려처럼 정답이 하나가 아닌 가치 딜레마</p>
+        <div class="idea-example">예: 동료 코드의 구조적 결함을 발견했지만 마감이 내일일 때, 어떤 톤과 기준으로 조언할지 고민</div>
+      </div>
+
+      <div class="idea-card">
+        <h4>5) 의도적 망각 대조군 <span class="tag low">low</span></h4>
+        <p><code>routine_low_salience</code> — 장기기억에 남길 필요 없는 날씨·점심·단순 문법 조회 (전체 데이터의 20~30% 혼합 권장)</p>
+        <div class="idea-example">예: "오늘 점심 뭐 먹을까?" → AI가 쓸데없는 잡담을 과감히 버리는지(Active Forgetting) 검증</div>
+      </div>
+
+      <div class="idea-card">
+        <h4>6) 다중 기억 종합 회고 <span class="tag high">high</span></h4>
+        <p><code>multi_memory_synthesis</code> — 과거 2개 이상의 에피소드(<code>linked_days</code> 복수 지정)를 묶어 사용자의 반복 패턴이나 성장 변화를 통찰</p>
+        <div class="idea-example">예: 10일 사이클 마지막 날, 지난 세 번의 마감 스트레스 패턴을 엮어 나만의 작업 리듬을 제안</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Researcher vs Personal Mode Comparison & LLM Note -->
+  <section class="card">
+    <h3 class="card-title">4. 두 가지 페이지 활용법 &amp; 로컬 LLM / API 키 안내</h3>
+    <table class="compare-table">
+      <thead>
+        <tr>
+          <th style="width:22%;">구분</th>
+          <th style="width:39%;">🔬 연구자용 에디터</th>
+          <th style="width:39%;">📔 개인 AI 비서 일기장</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>추천 대상</strong></td>
+          <td>장기기억 AI · 인지과학 · LLM 평가 연구자</td>
+          <td>나만의 개인 AI 비서를 장기기억으로 학습시키고 싶은 개인 사용자</td>
+        </tr>
+        <tr>
+          <td><strong>입력 방식</strong></td>
+          <td>MemoryAI v1.0.0 표준 JSON 필드 + <code>inner_speech_*.md</code> 정밀 편집</td>
+          <td>복잡한 스키마 없이 평소 일기처럼 <strong>자연어로 자유 작성</strong></td>
+        </tr>
+        <tr>
+          <td><strong>저장 결과</strong></td>
+          <td><code>&lt;저장폴더&gt;/YYYY_MM_DD.json</code> + <code>inner_speech_*.md</code></td>
+          <td><code>&lt;저장폴더&gt;/personal_diary/diary_YYYY_MM_DD.md</code> (원하면 버튼 한 번으로 AI가 학습 시나리오 JSON으로 자동 변환)</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="notice-box" style="margin-top:6px;">
+      <strong>🔑 모델 및 학습 환경 안내:</strong> AutoScenarioWriter는 특정 유료 모델에 종속되지 않습니다.
+      초안 생성이나 추후 개인 AI 비서 학습에 사용할 <strong>로컬 LLM(Ollama, vLLM, LM Studio)</strong> 또는
+      <strong>본인의 API 키(Gemini, OpenAI, OpenRouter 등)</strong>를 상단 <code>⚙️ 모델 · 초기 설정</code> 페이지에서 자유롭게 연결해 사용하세요.
+    </div>
+  </section>
+</main>
+
 <script>
 let appSettings = null;
 let selectedFile = null;
@@ -607,6 +938,7 @@ let loadedFileDoc = null;
 let editingFile = null;
 let editingIndex = null;
 let innerEditMode = "form";
+let editingDiaryFile = null;
 
 function todayIso() {
   const d = new Date();
@@ -628,22 +960,25 @@ function clearStatus(targetId) {
 }
 
 function switchView(view) {
-  const vSetup = document.getElementById("viewSetup");
-  const vEditor = document.getElementById("viewEditor");
-  const nSetup = document.getElementById("navSetup");
-  const nEditor = document.getElementById("navEditor");
-  if (view === "setup") {
-    vSetup.classList.remove("hidden");
-    vEditor.classList.add("hidden");
-    nSetup.classList.add("active");
-    nEditor.classList.remove("active");
-  } else {
-    vSetup.classList.add("hidden");
-    vEditor.classList.remove("hidden");
-    nSetup.classList.remove("active");
-    nEditor.classList.add("active");
-    refreshFileList();
-  }
+  const views = {
+    editor: ["viewEditor", "navEditor"],
+    diary: ["viewDiary", "navDiary"],
+    manual: ["viewManual", "navManual"],
+    setup: ["viewSetup", "navSetup"],
+  };
+  Object.entries(views).forEach(([key, [vId, nId]]) => {
+    const vEl = document.getElementById(vId);
+    const nEl = document.getElementById(nId);
+    if (key === view) {
+      vEl.classList.remove("hidden");
+      nEl.classList.add("active");
+    } else {
+      vEl.classList.add("hidden");
+      nEl.classList.remove("active");
+    }
+  });
+  if (view === "editor") refreshFileList();
+  if (view === "diary") refreshDiaryList();
 }
 
 /* ==================== SETTINGS ==================== */
@@ -1128,7 +1463,171 @@ function escapeHtml(s) {
     .replaceAll('"', "&quot;");
 }
 
+/* ==================== PERSONAL AI ASSISTANT DIARY ==================== */
+function syncMoodChips() {
+  const current = document.getElementById("dMood").value
+    .split(",").map(s => s.trim()).filter(Boolean);
+  document.querySelectorAll("#moodChips .chip").forEach(chip => {
+    const val = chip.textContent.trim();
+    chip.classList.toggle("active", current.includes(val));
+  });
+}
+
+function toggleMoodChip(el, mood) {
+  const input = document.getElementById("dMood");
+  const parts = input.value.split(",").map(s => s.trim()).filter(Boolean);
+  const idx = parts.indexOf(mood);
+  if (idx >= 0) {
+    parts.splice(idx, 1);
+  } else {
+    parts.push(mood);
+  }
+  input.value = parts.join(", ");
+  syncMoodChips();
+}
+
+async function refreshDiaryList() {
+  const res = await fetch("/api/diaries");
+  const items = await res.json();
+  const list = document.getElementById("diaryList");
+  if (!items.length) {
+    list.innerHTML = `<div class="subtext" style="padding:8px;">아직 작성된 일기가 없습니다.<br/>오늘 하루를 편하게 기록해 보세요!</div>`;
+    return;
+  }
+  list.innerHTML = items.map(it => {
+    const isSel = editingDiaryFile === it.file;
+    const convBadge = it.converted_scenario_file
+      ? `<span class="tag inner">✨ 시나리오 변환됨</span>`
+      : "";
+    return `
+      <div class="file-item ${isSel ? 'selected' : ''}" onclick="openDiary('${it.file}')">
+        <div class="fname">${escapeHtml(it.title)}</div>
+        <div class="fmeta">
+          <span>${escapeHtml(it.date)}</span>
+          <span>${escapeHtml(it.mood || "")}</span>
+        </div>
+        ${it.preview ? `<div class="subtext" style="margin-top:4px; font-size:11.5px;">${escapeHtml(it.preview)}</div>` : ""}
+        ${convBadge ? `<div class="ep-badges" style="margin-top:4px;">${convBadge}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+async function openDiary(filename) {
+  try {
+    const res = await fetch("/api/diary?file=" + encodeURIComponent(filename));
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || res.statusText);
+    editingDiaryFile = filename;
+    document.getElementById("dDate").value = d.date || todayIso();
+    document.getElementById("dTitle").value = d.title || "";
+    document.getElementById("dMood").value = d.mood || "";
+    document.getElementById("dContent").value = d.content || "";
+    document.getElementById("dWish").value = d.wish_for_ai || "";
+    syncMoodChips();
+    updateDiaryBanner();
+    refreshDiaryList();
+  } catch (e) {
+    showStatus("diaryStatus", "일기 불러오기 실패: " + e.message, "err");
+  }
+}
+
+function startNewDiary() {
+  editingDiaryFile = null;
+  document.getElementById("dDate").value = todayIso();
+  document.getElementById("dTitle").value = "";
+  document.getElementById("dMood").value = "";
+  document.getElementById("dContent").value = "";
+  document.getElementById("dWish").value = "";
+  syncMoodChips();
+  updateDiaryBanner();
+  refreshDiaryList();
+}
+
+function updateDiaryBanner() {
+  const banner = document.getElementById("diaryModeBanner");
+  const text = document.getElementById("diaryModeText");
+  const btnCancel = document.getElementById("btnCancelDiaryEdit");
+  const btnDel = document.getElementById("btnDeleteDiary");
+  if (editingDiaryFile) {
+    banner.classList.add("edit-mode");
+    text.innerHTML = `<strong>일기 수정 모드</strong> — <code>${escapeHtml(editingDiaryFile)}</code>를 편집 중입니다.`;
+    btnCancel.classList.remove("hidden");
+    btnDel.classList.remove("hidden");
+  } else {
+    banner.classList.remove("edit-mode");
+    text.innerHTML = `<strong>새 일기 작성 모드</strong> — 오늘 하루를 자연어로 편하게 기록하세요.`;
+    btnCancel.classList.add("hidden");
+    btnDel.classList.add("hidden");
+  }
+}
+
+async function saveDiary(convertWithAI) {
+  const content = document.getElementById("dContent").value.trim();
+  if (!content) {
+    showStatus("diaryStatus", "오늘의 일기 내용을 입력해 주세요.", "err");
+    return;
+  }
+  const btnOnly = document.getElementById("btnSaveDiaryOnly");
+  const btnAI = document.getElementById("btnSaveDiaryAI");
+  btnOnly.disabled = true;
+  btnAI.disabled = true;
+  if (convertWithAI) {
+    btnAI.textContent = "⏳ AI가 일기를 학습 시나리오로 변환하는 중...";
+  }
+  try {
+    const res = await fetch("/api/diary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        date: document.getElementById("dDate").value || todayIso(),
+        title: document.getElementById("dTitle").value.trim(),
+        mood: document.getElementById("dMood").value.trim(),
+        content: content,
+        wish_for_ai: document.getElementById("dWish").value.trim(),
+        target_filename: editingDiaryFile,
+        convert_with_ai: convertWithAI,
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    let msg = `일기 저장 완료: personal_diary/${data.diary_file}`;
+    if (data.converted_scenario_file) {
+      msg += `\n✨ AI 학습 시나리오 변환 완료: ${data.converted_scenario_file} (연구자용 에디터에서도 확인·수정 가능)`;
+    }
+    showStatus("diaryStatus", msg, "ok");
+    editingDiaryFile = data.diary_file;
+    updateDiaryBanner();
+    await refreshDiaryList();
+  } catch (e) {
+    showStatus("diaryStatus", "일기 저장 실패: " + e.message, "err");
+  } finally {
+    btnOnly.disabled = false;
+    btnAI.disabled = false;
+    btnAI.textContent = "✨ 일기 저장 + AI 학습 시나리오 자동 변환";
+  }
+}
+
+async function deleteCurrentDiary() {
+  if (!editingDiaryFile) return;
+  if (!confirm(`정말로 ${editingDiaryFile} 일기를 삭제하시겠습니까?`)) return;
+  try {
+    const res = await fetch("/api/delete-diary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: editingDiaryFile })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    showStatus("diaryStatus", `일기 삭제 완료: ${data.file}`, "ok");
+    startNewDiary();
+  } catch (e) {
+    showStatus("diaryStatus", "일기 삭제 실패: " + e.message, "err");
+  }
+}
+
 document.getElementById("fDate").value = todayIso();
+document.getElementById("dDate").value = todayIso();
 loadSettings();
 </script>
 </body>
@@ -1176,6 +1675,18 @@ class AutoWriterHandler(BaseHTTPRequestHandler):
             filename = (qs.get("file") or [""])[0]
             try:
                 self._send_json(load_scenario_file(filename))
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/diaries":
+            self._send_json(list_personal_diaries())
+            return
+
+        if path == "/api/diary":
+            filename = (qs.get("file") or [""])[0]
+            try:
+                self._send_json(load_personal_diary(filename))
             except Exception as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
@@ -1247,6 +1758,32 @@ class AutoWriterHandler(BaseHTTPRequestHandler):
                     filename=str(body.get("file") or ""),
                     episode_index=int(body.get("episode_index")),
                 )
+                self._send_json(result)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/diary":
+            try:
+                body = self._read_json()
+                result = save_personal_diary(
+                    date_iso=body.get("date"),
+                    title=str(body.get("title") or ""),
+                    mood=str(body.get("mood") or ""),
+                    content=str(body.get("content") or ""),
+                    wish_for_ai=str(body.get("wish_for_ai") or ""),
+                    target_filename=body.get("target_filename") or None,
+                    convert_with_ai=bool(body.get("convert_with_ai", False)),
+                )
+                self._send_json(result)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/delete-diary":
+            try:
+                body = self._read_json()
+                result = delete_personal_diary(filename=str(body.get("file") or ""))
                 self._send_json(result)
             except Exception as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
