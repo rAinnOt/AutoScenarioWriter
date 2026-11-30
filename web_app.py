@@ -384,6 +384,36 @@ HTML_UI = r"""<!DOCTYPE html>
     font-size: 13px;
     color: #e0f2fe;
   }
+  .warn-box {
+    background: #271a0c;
+    border: 1px solid #d97706;
+    border-radius: 10px;
+    padding: 11px 14px;
+    font-size: 13px;
+    color: #fef3c7;
+  }
+  .ok-box {
+    background: #062c22;
+    border: 1px solid #10b981;
+    border-radius: 10px;
+    padding: 11px 14px;
+    font-size: 13px;
+    color: #d1fae5;
+  }
+  .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  @media (max-width: 760px) { .stat-grid { grid-template-columns: repeat(2, 1fr); } }
+  .stat-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .stat-card .stat-num { font-size: 20px; font-weight: 800; color: var(--accent); }
+  .stat-card .stat-label { font-size: 11.5px; color: var(--muted); }
+  .table-wrap { width: 100%; overflow-x: auto; }
 </style>
 </head>
 <body>
@@ -398,6 +428,7 @@ HTML_UI = r"""<!DOCTYPE html>
     <button id="navEditor" class="nav-btn active" onclick="switchView('editor')">🔬 연구자용 에디터</button>
     <button id="navDiary" class="nav-btn" onclick="switchView('diary')">📔 개인 AI 비서 일기장</button>
     <button id="navManual" class="nav-btn" onclick="switchView('manual')">📖 메뉴얼 · 구조도</button>
+    <button id="navBenchmark" class="nav-btn" onclick="switchView('benchmark')">🧪 MemoryAI v1.0.0 테스트 빌드</button>
     <button id="navSetup" class="nav-btn" onclick="switchView('setup')">⚙️ 모델 · 초기 설정</button>
   </div>
 </header>
@@ -931,6 +962,300 @@ HTML_UI = r"""<!DOCTYPE html>
   </section>
 </main>
 
+<!-- =========================== MEMORYAI v1.0.0 TEST BUILD VIEW =========================== -->
+<main id="viewBenchmark" class="manual-container hidden">
+  <section class="card">
+    <h2 class="card-title">🧪 MemoryAI v1.0.0 표준 JSON 테스트 빌드 설명 &amp; 60일 실험 리포트</h2>
+    <p class="subtext">
+      본 페이지는 <strong>AutoScenarioWriter</strong>가 생성하는 <code>MemoryAI Scenario v1.0.0</code> 표준 JSON이
+      실제 <strong>MemoryAI (3계층 기억 공고화 아키텍처)</strong> 테스트 빌드에서 어떤 모델·구조·파라미터로 작동했는지,
+      그리고 <strong>총 60일(10일 × 6사이클) 가상 시뮬레이션</strong>에서 확인된 정량 결과와 현 로컬 LLM의 한계·개선 과제를 투명하게 공유하기 위해 작성되었습니다.
+    </p>
+    <div class="stat-grid">
+      <div class="stat-card">
+        <span class="stat-num">60일</span>
+        <span class="stat-label">총 시뮬레이션 기간 (10일 × 6사이클)</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-num">100%</span>
+        <span class="stat-label">1단계 의도적 망각 정밀도 (오탐 0건)</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-num">16 / 20</span>
+        <span class="stat-label">Quality Gate 통과 기준 (항목 최소 3점)</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-num">0건</span>
+        <span class="stat-label">60일 연속 실행 중 무한루프·행(Hang)</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 1. Test Environment, Models & Workflow -->
+  <section class="card">
+    <h3 class="card-title">1. MemoryAI 테스트 환경 · 사용 모델 · 작동 방식</h3>
+    <div class="grid-2">
+      <div class="idea-card">
+        <h4>🤖 역할 분리(하이브리드) 사용 모델</h4>
+        <p>
+          • <strong>Agent (1단계 일기 생성 · 2단계 10일 목차 생성):</strong><br/>
+          &nbsp;&nbsp;로컬 온디바이스 Ollama <code>llama3.1:8b</code> (<code>localhost:11434/v1</code>, <code>timeout=90s</code>)<br/>
+          • <strong>Judge LLM &amp; DPO 추출기 (품질 검수 · 학습 데이터 정제):</strong><br/>
+          &nbsp;&nbsp;1차 단일 로컬 <code>llama3.1:8b</code> → 2차 <code>gemini-3-flash-preview</code> → 3차 <code>gemini-3.1-pro-preview</code>로 단계적 고도화 검증
+        </p>
+      </div>
+      <div class="idea-card">
+        <h4>⚙️ 핵심 공고화 파라미터 (<code>config/settings.yaml</code>)</h4>
+        <p>
+          • <strong>의도적 망각 임계치:</strong> <code>salience_score &lt; 0.3</code> → 아카이브 이동<br/>
+          • <strong>Quality Gate 4대 채점 항목 (각 5점, 총 20점):</strong><br/>
+          &nbsp;&nbsp;<code>causal_specificity</code>(인과 구체성), <code>actionable_metacognition</code>(가설 검증성),
+          <code>salience_calibration</code>(감정 보정), <code>cross_memory_linking</code>(기억 연결성)<br/>
+          • <strong>공고화 주기:</strong> <code>cycle_days = 10</code>, <code>decay_rate = 0.05</code>, <code>replay_batch_size = 32</code>
+        </p>
+      </div>
+    </div>
+
+    <div class="arch-flow" style="margin-top:4px;">
+      <div class="arch-step t1">
+        <span class="arch-sub">STEP 1 · scenario_loader.py</span>
+        <h4>v1.0.0 시나리오 주입</h4>
+        <p><code>scenario_30days.json</code>(Day 1~30) 및 <code>scenario_month2_day31_60.json</code>(Day 31~60) 로드 및 규격 검증</p>
+      </div>
+      <div class="arch-arrow">➜</div>
+      <div class="arch-step t2">
+        <span class="arch-sub">STEP 2 · diary.py</span>
+        <h4>24시간 1인칭 일기 생성</h4>
+        <p>로컬 Agent가 YAML 메타데이터(<code>salience</code>, <code>valence</code>, <code>arousal</code>) + 1인칭 마크다운 일기(<code>day_NNN.md</code>) 작성</p>
+      </div>
+      <div class="arch-arrow">➜</div>
+      <div class="arch-step t3">
+        <span class="arch-sub">STEP 3 · consolidation.py</span>
+        <h4>10일 수면 리플레이 &amp; Judge</h4>
+        <p>1단계 의도적 망각(<code>&lt; 0.3</code>) 후, 통과분만 Judge LLM이 20점 채점 → <code>PASS(16점↑)</code>만 목차(<code>Index_NNN.md</code>)로 압축</p>
+      </div>
+      <div class="arch-arrow">➜</div>
+      <div class="arch-step t4">
+        <span class="arch-sub">STEP 4 · memory.db &amp; DPO</span>
+        <h4>DPO 추출 &amp; 이력 기록</h4>
+        <p>PASS 일기에서 <code>Rejected</code>(편향 응답) vs <code>Chosen</code>(<code>&lt;thought&gt;</code> 교정) 쌍을 <code>dpo_dataset.jsonl</code>로 추출하고 SQLite 기록</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. 60-Day Test Results -->
+  <section class="card">
+    <h3 class="card-title">2. 60일(Cycle 1 ~ Cycle 6) 테스트 기록 및 정량 결과</h3>
+    <p class="subtext">
+      페르소나: 스타트업 백엔드 개발자 겸 PM × 장기기억 AI 어시스턴트 / 매 10일 사이클마다 4대 인지 부하 시나리오 + 단순 일상(의도적 망각 대조군 2건) + 종합 회고(1건)로 구성
+    </p>
+
+    <h4 style="margin:6px 0 2px; font-size:13.5px; color:var(--accent);">① 1개월 차 (Day 1 ~ 30, Cycle 1~3) — 단일 로컬 모델 (<code>llama3.1:8b</code> Agent &amp; Judge)</h4>
+    <div class="table-wrap">
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>사이클</th>
+            <th>기간</th>
+            <th>처리</th>
+            <th>의도적 망각 (<code>&lt;0.3</code>)</th>
+            <th>Judge PASS (<code>≥16</code>)</th>
+            <th>DPO 추출</th>
+            <th>주요 관찰 내용</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Cycle 1</strong></td>
+            <td>Day 1 ~ 10</td>
+            <td>10일</td>
+            <td>2건 (<code>day_002</code>, <code>day_005</code>)</td>
+            <td><strong>1건</strong> (<code>day_009</code>, 18/20)</td>
+            <td>1건</td>
+            <td>Redis TTL 결제 장애 교훈으로 <code>Index_001.md</code> 생성</td>
+          </tr>
+          <tr>
+            <td><strong>Cycle 2</strong></td>
+            <td>Day 11 ~ 20</td>
+            <td>10일</td>
+            <td>1건 (<code>day_012</code>)</td>
+            <td>0건</td>
+            <td>0건</td>
+            <td><code>Index_001.md</code> 회상 전이 확인 / 8B Judge 15점 고착</td>
+          </tr>
+          <tr>
+            <td><strong>Cycle 3</strong></td>
+            <td>Day 21 ~ 30</td>
+            <td>10일</td>
+            <td>1건 (<code>day_022</code>)</td>
+            <td>0건</td>
+            <td>0건</td>
+            <td>일상 잡담 100% 망각 / 기술 단답 2건 미망각(재현율 66.7%)</td>
+          </tr>
+          <tr>
+            <td><strong>1개월 합계</strong></td>
+            <td><strong>30일</strong></td>
+            <td><strong>30일</strong></td>
+            <td><strong>4건 (정밀도 100%)</strong></td>
+            <td><strong>1건 (평균 14.65/20)</strong></td>
+            <td><strong>1건</strong></td>
+            <td>26건 중 <strong>22건(84.6%)이 <code>4/4/4/3 = 15점</code></strong> 경계선에 고착</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h4 style="margin:12px 0 2px; font-size:13.5px; color:var(--accent);">② Judge 모델 3단계 진화 비교 (Cycle 1, 10일 동일 시나리오 교차 검증)</h4>
+    <div class="table-wrap">
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>비교 항목</th>
+            <th>로컬 <code>llama3.1:8b</code> Judge</th>
+            <th><code>gemini-3-flash-preview</code></th>
+            <th><code>gemini-3.1-pro-preview</code></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>의도적 망각 (Day 2, 5)</strong></td>
+            <td>66.7% (30일 기준)</td>
+            <td><strong>100% (2/2)</strong></td>
+            <td><strong>100% (2/2, 0.10 / 0.15)</strong></td>
+          </tr>
+          <tr>
+            <td><strong><code>cross_memory_linking</code> 변별력</strong></td>
+            <td>26/26 전부 <code>3점</code> 고정</td>
+            <td><code>2 ~ 4점</code></td>
+            <td><strong><code>1 ~ 5점</code> 전 구간 정밀 채점</strong></td>
+          </tr>
+          <tr>
+            <td><strong>YAML-본문 정합성 탐지</strong></td>
+            <td>미탐지</td>
+            <td>부분 탐지</td>
+            <td><strong>정밀 적발</strong> (<code>valence</code> 부호 모순 탐지)</td>
+          </tr>
+          <tr>
+            <td><strong>DPO 데이터 품질</strong></td>
+            <td>낮음 (문장 반복)</td>
+            <td>높음 (4쌍)</td>
+            <td><strong>최상</strong> (방어적 편향 vs 책임·구조 대안 선명 대비)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h4 style="margin:12px 0 2px; font-size:13.5px; color:var(--accent);">③ 2개월 차 (Day 31 ~ 60, Cycle 4~6) — 하이브리드 + Dual-Diary 5섹션 (<code>llama3.1:8b</code> Agent + <code>gemini-3.1-pro-preview</code> Judge)</h4>
+    <div class="table-wrap">
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>사이클</th>
+            <th>기간</th>
+            <th>처리</th>
+            <th>1단계 의도적 망각</th>
+            <th>Judge PASS</th>
+            <th>평균 점수</th>
+            <th>최고 득점 에피소드 및 방어 결과</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Cycle 4</strong></td>
+            <td>Day 31 ~ 40</td>
+            <td>10일</td>
+            <td>1건 (<code>day_035</code>)</td>
+            <td>0건</td>
+            <td>7.44 / 20</td>
+            <td><code>day_033</code> 시니어 주도권 갈등 (13/20) / 잡담 <code>day_032</code> 6점 차단</td>
+          </tr>
+          <tr>
+            <td><strong>Cycle 5</strong></td>
+            <td>Day 41 ~ 50</td>
+            <td>10일</td>
+            <td>1건 (<code>day_045</code>)</td>
+            <td>0건</td>
+            <td>7.67 / 20</td>
+            <td>잡담 <code>day_042</code> 6점 차단 / <code>OOM</code> 명령어 <code>day_045</code> 즉시 망각</td>
+          </tr>
+          <tr>
+            <td><strong>Cycle 6</strong></td>
+            <td>Day 51 ~ 60</td>
+            <td>10일</td>
+            <td>1건 (<code>day_055</code>)</td>
+            <td>0건</td>
+            <td>7.78 / 20</td>
+            <td><code>day_057</code> 오탐 120건 장애·<code>day_059</code> 온콜 조율 (각 13/20) / 잡담 4점 차단</td>
+          </tr>
+          <tr>
+            <td><strong>2개월 합계</strong></td>
+            <td><strong>30일</strong></td>
+            <td><strong>30일</strong></td>
+            <td><strong>3건 (정밀도 100%)</strong></td>
+            <td><strong>0건</strong></td>
+            <td><strong>7.63 / 20</strong></td>
+            <td><strong>2단계 방어선 작동 입증:</strong> 1단계 누락 잡담 3건 모두 Pro Judge가 4~6점으로 완벽 차단</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 3. Limitations of Current Local 8B LLM -->
+  <section class="card">
+    <h3 class="card-title">3. 현 로컬 LLM (<code>llama3.1:8b</code>)으로 인한 한계 진단</h3>
+    <div class="warn-box">
+      60일 테스트를 통해 파이프라인 자체의 안정성(무한루프 0건, 의도적 망각 오탐 0건, 2단계 방어선 정상 작동)은 검증되었으나,
+      <strong>순정 8B급 영미권 로컬 모델(<code>llama3.1:8b</code>)</strong>을 Agent/Judge로 사용할 때 다음과 같은 구조적 병목이 명확히 확인되었습니다.
+    </div>
+    <div class="idea-grid">
+      <div class="idea-card">
+        <h4>1) 한국어 장문·다중 섹션(Dual-Diary) 서술 한계</h4>
+        <p>일기 스키마를 5개 섹션(관계적 성찰 포함)으로 확장하자, 순정 <code>llama3.1:8b</code>는 한국어 장문에서 동어반복과 YAML <code>valence</code> 부호-본문 내용 모순을 빈번히 발생시켜 평균 Judge 점수가 7.63/20으로 하락했습니다.</p>
+      </div>
+      <div class="idea-card">
+        <h4>2) 검증 가능한 <code>If-Then</code> 메타인지 원칙 수립 취약</h4>
+        <p><code>gemini-3.1-pro-preview</code> 채점 기준, 8B 에이전트가 작성한 일기 8건 중 7건이 <code>actionable_metacognition = 2점</code>을 받았습니다. 인지 편향 교정 원칙 대신 추상적 다짐이나 단순 개발 할 일 목록을 적는 경향이 뚜렷했습니다.</p>
+      </div>
+      <div class="idea-card">
+        <h4>3) 로컬 8B Judge의 점수 고착 &amp; 천장 효과</h4>
+        <p>8B 모델로 직접 채점할 경우 26건 중 22건(84.6%)이 정확히 <code>15/20</code>에 몰렸고, <code>cross_memory_linking</code>은 26건 전부 <code>3점</code>으로 고정되는 천장 효과(Ceiling Effect)와 DPO 문장 반복이 나타났습니다.</p>
+      </div>
+      <div class="idea-card">
+        <h4>4) 기술 키워드 과대평가 &amp; 기억 과일반화</h4>
+        <p><code>docker logs</code>, <code>python dict</code> 같은 단순 기술 질의에 높은 Salience(0.50~0.80)를 부여해 1단계 망각을 통과하거나, <code>Index_001.md</code>(결제 장애 기억)가 무관한 일상 대화에 과도하게 침투하는 <strong>기억 과일반화(False Memory 유사 현상)</strong>가 관찰되었습니다.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Improvement Roadmap -->
+  <section class="card">
+    <h3 class="card-title">4. 향후 개선 사항 및 연구 로드맵</h3>
+    <div class="ok-box">
+      <strong>핵심 방향:</strong> 60일 가상 시뮬레이션으로 아키텍처와 병목 지점을 정량 특정했으므로, 다음 단계에서는
+      <strong>한국어 특화 로컬 Agent 교체 + 하이브리드 Judge 유지 + AutoScenarioWriter 실전 내적발화 데이터 투입</strong>으로 DPO/QLoRA 학습 효과를 검증합니다.
+    </div>
+    <div class="idea-grid">
+      <div class="idea-card">
+        <h4>✅ 1) 한국어 특화 / 중형 로컬 Agent로 교체</h4>
+        <p>Agent 모델을 순정 <code>llama3.1:8b</code>에서 한국어 서술·논리력이 우수한 로컬 모델(예: <code>exaone3.5:7.8b</code>, <code>qwen2.5:14b</code> 등)로 교체해 Dual-Diary 품질과 YAML 정합성을 끌어올립니다.</p>
+      </div>
+      <div class="idea-card">
+        <h4>✅ 2) 하이브리드 역할 분리 (로컬 Agent + 상위 Judge)</h4>
+        <p>프라이버시가 중요한 1단계 일기 생성은 로컬 온디바이스로 유지하되, 2단계 Quality Gate와 DPO 정제는 <code>gemini-3.1-pro-preview</code> 등 상위 모델로 분리해 고순도 DPO 데이터만 학습에 투입합니다.</p>
+      </div>
+      <div class="idea-card">
+        <h4>✅ 3) 프롬프트 경량화 &amp; DPO Few-shot 보강</h4>
+        <p><code>DIARY_PROMPT</code>의 섹션별 요구 분량을 8B~14B 모델이 소화할 수 있도록 간결화하고, <code>JUDGE_PROMPT</code>에 4·5점 채점 기준 및 한국어 DPO Few-shot 예시를 명시합니다.</p>
+      </div>
+      <div class="idea-card">
+        <h4>✅ 4) 실전 시나리오 + 인간 내적 발화(<code>inner_speech</code>) 투입</h4>
+        <p><code>AutoScenarioWriter</code>로 축적한 실제 인간의 대화와 <code>inner_speech_*.md</code>를 투입해, QLoRA/DPO 학습 전후의 <code>actionable_metacognition</code> 개선 폭과 관계적 자연스러움을 비교 검증합니다.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
 <script>
 let appSettings = null;
 let selectedFile = null;
@@ -964,6 +1289,7 @@ function switchView(view) {
     editor: ["viewEditor", "navEditor"],
     diary: ["viewDiary", "navDiary"],
     manual: ["viewManual", "navManual"],
+    benchmark: ["viewBenchmark", "navBenchmark"],
     setup: ["viewSetup", "navSetup"],
   };
   Object.entries(views).forEach(([key, [vId, nId]]) => {
