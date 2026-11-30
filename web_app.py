@@ -12,6 +12,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from ui_en import HTML_UI_EN
 from writer_core import (
     APP_VERSION,
     delete_episode,
@@ -1961,6 +1962,9 @@ loadSettings();
 """
 
 
+ACTIVE_LANG = "ko"
+
+
 class AutoWriterHandler(BaseHTTPRequestHandler):
     def _send_json(self, payload: dict | list, status: int = HTTPStatus.OK) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1979,9 +1983,13 @@ class AutoWriterHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+        lang = (qs.get("lang") or [ACTIVE_LANG])[0].lower()
+        if lang not in ("ko", "en"):
+            lang = ACTIVE_LANG
 
         if path in ("/", "/setup"):
-            raw = HTML_UI.encode("utf-8")
+            html_doc = HTML_UI_EN if lang == "en" else HTML_UI
+            raw = html_doc.encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
@@ -1990,7 +1998,7 @@ class AutoWriterHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/settings":
-            self._send_json(get_public_settings())
+            self._send_json(get_public_settings(lang=lang))
             return
 
         if path == "/api/recent":
@@ -2026,8 +2034,9 @@ class AutoWriterHandler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             try:
                 body = self._read_json()
-                updated = save_user_settings(body)
-                self._send_json(updated)
+                req_lang = str(body.get("lang") or ACTIVE_LANG).lower()
+                save_user_settings(body)
+                self._send_json(get_public_settings(lang=req_lang))
             except Exception as exc:
                 self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
             return
@@ -2048,6 +2057,7 @@ class AutoWriterHandler(BaseHTTPRequestHandler):
                     raw_input=str(body.get("raw_input") or ""),
                     date_iso=body.get("date") or dt.date.today().isoformat(),
                     include_inner_speech=bool(body.get("include_inner_speech", False)),
+                    lang=str(body.get("lang") or ACTIVE_LANG).lower(),
                 )
                 self._send_json(draft)
             except Exception as exc:
@@ -2100,6 +2110,7 @@ class AutoWriterHandler(BaseHTTPRequestHandler):
                     wish_for_ai=str(body.get("wish_for_ai") or ""),
                     target_filename=body.get("target_filename") or None,
                     convert_with_ai=bool(body.get("convert_with_ai", False)),
+                    lang=str(body.get("lang") or ACTIVE_LANG).lower(),
                 )
                 self._send_json(result)
             except Exception as exc:
@@ -2121,7 +2132,10 @@ class AutoWriterHandler(BaseHTTPRequestHandler):
         return
 
 
-def run_server(open_browser: bool = True) -> None:
+def run_server(open_browser: bool = True, lang: str = "ko") -> None:
+    global ACTIVE_LANG
+    ACTIVE_LANG = "en" if str(lang).lower() == "en" else "ko"
+
     cfg = load_config()
     srv_cfg = cfg.get("server", {})
     host = srv_cfg.get("host", "0.0.0.0")
@@ -2132,12 +2146,20 @@ def run_server(open_browser: bool = True) -> None:
 
     server = ThreadingHTTPServer((host, port), AutoWriterHandler)
     print("============================================================")
-    print(f"  AutoScenarioWriter {APP_VERSION} 실행 중 (종료: Ctrl+C)")
-    print(f"  - PC 접속:     http://127.0.0.1:{port}")
-    print(f"  - 모바일 접속: http://{lan_ip}:{port}  (같은 Wi-Fi)")
-    print(f"  - 저장 경로:   {out_dir}")
-    if not setup_done:
-        print("  - 안내: 초기 설정이 필요합니다. 열리는 웹페이지에서 사용할 모델을 설정해 주세요.")
+    if ACTIVE_LANG == "en":
+        print(f"  AutoScenarioWriter {APP_VERSION} (English) running (Stop: Ctrl+C)")
+        print(f"  - PC URL:     http://127.0.0.1:{port}")
+        print(f"  - Mobile URL: http://{lan_ip}:{port}  (same Wi-Fi)")
+        print(f"  - Output Dir: {out_dir}")
+        if not setup_done:
+            print("  - Note: Initial setup required. Configure your model in the opened browser.")
+    else:
+        print(f"  AutoScenarioWriter {APP_VERSION} (한국어) 실행 중 (종료: Ctrl+C)")
+        print(f"  - PC 접속:     http://127.0.0.1:{port}")
+        print(f"  - 모바일 접속: http://{lan_ip}:{port}  (같은 Wi-Fi)")
+        print(f"  - 저장 경로:   {out_dir}")
+        if not setup_done:
+            print("  - 안내: 초기 설정이 필요합니다. 열리는 웹페이지에서 사용할 모델을 설정해 주세요.")
     print("============================================================")
 
     if open_browser:
@@ -2146,7 +2168,10 @@ def run_server(open_browser: bool = True) -> None:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n[AutoScenarioWriter] 서버를 종료했습니다.")
+        if ACTIVE_LANG == "en":
+            print("\n[AutoScenarioWriter] Server stopped.")
+        else:
+            print("\n[AutoScenarioWriter] 서버를 종료했습니다.")
     finally:
         server.server_close()
 
@@ -2154,14 +2179,20 @@ def run_server(open_browser: bool = True) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="AutoScenarioWriter Alpha Local & Mobile Web App")
     parser.add_argument(
+        "--lang",
+        choices=("ko", "en"),
+        default="ko",
+        help="UI language: 'ko' (Korean) or 'en' (English).",
+    )
+    parser.add_argument(
         "--no-open",
         action="store_true",
-        help="실행 시 웹 브라우저를 자동으로 열지 않습니다 (백그라운드 실행용).",
+        help="Do not open the web browser automatically on launch.",
     )
     parser.add_argument(
         "--open",
         action="store_true",
-        help="(하위 호환용) 실행 시 웹 브라우저를 자동으로 엽니다 (기본값이 이미 자동 실행입니다).",
+        help="(Legacy flag) Open the web browser automatically (already enabled by default).",
     )
     args = parser.parse_args()
-    run_server(open_browser=not args.no_open)
+    run_server(open_browser=not args.no_open, lang=args.lang)

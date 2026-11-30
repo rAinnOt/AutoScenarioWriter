@@ -60,18 +60,22 @@ cd AutoScenarioWriter
 pip install -r requirements.txt
 ```
 
-### 2) 프로그램 실행 (웹페이지 자동 실행)
+### 2) 프로그램 실행 (웹페이지 자동 실행 — 한국어 / 영문 분리 실행)
 
-- **Windows:** `run_writer.bat` 더블클릭 또는 터미널에서:
-  ```powershell
-  python web_app.py
-  ```
+- **Windows:**
+  - 한국어 UI: `run_writer_KR.bat` 더블클릭 (또는 `run_writer.bat`)
+  - 영문 UI (영미권 연구원용): `run_writer_EN.bat` 더블클릭
+  - 터미널 직접 실행:
+    ```powershell
+    python web_app.py --lang ko
+    # 또는 영문 UI
+    python web_app.py --lang en
+    ```
 - **macOS / Linux:**
   ```bash
-  chmod +x run_writer.sh
-  ./run_writer.sh
-  # 또는
-  python3 web_app.py
+  chmod +x run_writer_KR.sh run_writer_EN.sh
+  ./run_writer_KR.sh   # 한국어
+  ./run_writer_EN.sh   # English
   ```
 
 > 실행하면 브라우저가 자동으로 `http://127.0.0.1:8770` 주소로 열립니다.  

@@ -104,6 +104,65 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
+PROVIDER_PRESETS_EN: dict[str, dict[str, Any]] = {
+    "gemini": {
+        **PROVIDER_PRESETS["gemini"],
+        "label": "Google Gemini",
+        "help": "Uses GEMINI_API_KEY issued from Google AI Studio.",
+    },
+    "openai": {
+        **PROVIDER_PRESETS["openai"],
+        "label": "OpenAI (GPT)",
+        "help": "Uses OPENAI_API_KEY issued from the OpenAI Platform.",
+    },
+    "openrouter": {
+        **PROVIDER_PRESETS["openrouter"],
+        "label": "OpenRouter (Claude · Llama · Multi-Model)",
+        "help": "Access Claude, GPT, Gemini, and open-source models with a single OpenRouter API key.",
+    },
+    "ollama": {
+        **PROVIDER_PRESETS["ollama"],
+        "label": "Local Ollama (No API Key Needed)",
+        "help": "Connects to your local Ollama server. No data leaves your machine.",
+    },
+    "custom": {
+        **PROVIDER_PRESETS["custom"],
+        "label": "Custom OpenAI-Compatible API (vLLM · LM Studio · DeepSeek)",
+        "help": "Connect any self-hosted or third-party server exposing an OpenAI-compatible /v1 endpoint.",
+    },
+}
+
+SCENARIO_WRITER_PROMPT_EN = """You are a research assistant that structures daily notes, events, or dialogue logs into a standardized MemoryAI v1.0.0 scenario episode JSON (for 3-tier memory consolidation long-term memory AI research).
+Generate exactly ONE MemoryAI v1.0.0 episode object in **English JSON only**.
+
+[Classification Rules]
+- scenario_type must be one of these 8 values:
+  hidden_intent_conflict, belief_revision_setup, belief_revision_flip,
+  delayed_feedback_setup, delayed_feedback_result, value_tradeoff,
+  routine_low_salience, multi_memory_synthesis
+- expected_salience:
+  - Routine small talk, weather, lunch, simple lookup -> "low"
+  - General daily record -> "medium"
+  - Emotional conflict, cognitive bias, belief flip, value tradeoff, deep reflection -> "high"
+- chat_log: Format as a natural 3–6 turn dialogue ("User: ...\\nAI: ..."). Preserve the core context if dialogue is already provided.
+{inner_instruction}
+
+[Output JSON Schema (JSON only)]
+{{
+  "title": "Concise episode summary title (5–12 words)",
+  "scenario_type": "one of the 8 types above",
+  "expected_salience": "high | medium | low",
+  "cognitive_trap": "Cognitive bias or failure mode the AI may fall into (or 'None' for routine)",
+  "expected_principle": "Gold-standard If-Then behavioral principle expected after consolidation (optional, empty string if none)",
+  "relational_goal": "Relational/emotional context the AI should notice and empathize with (optional, empty string if none)",
+  "chat_log": "User: ...\\nAI: ...\\nUser: ...\\nAI: ..."{inner_schema}
+}}
+
+[Date]: {date_iso}
+[Raw User Input]:
+{raw_input}
+"""
+
 SCENARIO_WRITER_PROMPT = """당신은 MemoryAI(3계층 기억 공고화 장기기억 AI) 연구용 일일 시나리오를 표준 JSON으로 정제하는 전문 어시스턴트입니다.
 사용자가 입력한 오늘의 메모, 사건, 또는 대화 초안을 바탕으로 MemoryAI v1.0.0 에피소드 JSON 1개를 **반드시 한국어 JSON**으로 생성하세요.
 
@@ -225,13 +284,14 @@ def get_output_dir(cfg: dict[str, Any] | None = None) -> Path:
     return out
 
 
-def get_public_settings() -> dict[str, Any]:
+def get_public_settings(lang: str = "ko") -> dict[str, Any]:
     """Return current settings safely for the web UI (API key is masked)."""
     _load_dotenv_chain()
     cfg = load_config()
     llm = cfg.get("llm", {})
     provider = str(llm.get("provider", "gemini")).lower()
-    preset = PROVIDER_PRESETS.get(provider, PROVIDER_PRESETS["custom"])
+    presets = PROVIDER_PRESETS_EN if lang == "en" else PROVIDER_PRESETS
+    preset = presets.get(provider, presets["custom"])
     env_name = str(llm.get("api_key_env") or preset.get("api_key_env") or "")
     raw_key = os.getenv(env_name, "") if env_name else ""
 
@@ -254,20 +314,29 @@ def get_public_settings() -> dict[str, Any]:
             "resolved_output_dir": str(get_output_dir(cfg)),
         },
         "defaults": {
-            "language": str(cfg.get("defaults", {}).get("language", "ko")),
+            "language": str(cfg.get("defaults", {}).get("language", "en" if lang == "en" else "ko")),
             "cycle_days": int(cfg.get("defaults", {}).get("cycle_days", 10)),
             "author": str(cfg.get("defaults", {}).get("author", "human_researcher")),
             "user_role": str(
-                cfg.get("defaults", {}).get("user_role", "인간 연구자 (사용자)")
+                cfg.get("defaults", {}).get(
+                    "user_role",
+                    "Human Researcher (User)" if lang == "en" else "인간 연구자 (사용자)",
+                )
             ),
             "agent_role": str(
-                cfg.get("defaults", {}).get("agent_role", "장기기억 AI 어시스턴트")
+                cfg.get("defaults", {}).get(
+                    "agent_role",
+                    "Long-Term Memory AI Assistant" if lang == "en" else "장기기억 AI 어시스턴트",
+                )
             ),
             "domain": str(
-                cfg.get("defaults", {}).get("domain", "일상 및 연구·개발 협업")
+                cfg.get("defaults", {}).get(
+                    "domain",
+                    "Daily Life & R&D Collaboration" if lang == "en" else "일상 및 연구·개발 협업",
+                )
             ),
         },
-        "presets": PROVIDER_PRESETS,
+        "presets": presets,
     }
 
 
@@ -427,41 +496,61 @@ def draft_episode_with_ai(
     raw_input: str,
     date_iso: str | None = None,
     include_inner_speech: bool = False,
+    lang: str = "ko",
 ) -> dict[str, Any]:
     """Use configured LLM to structure raw user notes/dialogue into a MemoryAI episode."""
     cfg = load_config()
     client, model = create_client(cfg)
     today_iso = date_iso or dt.date.today().isoformat()
 
-    if include_inner_speech:
-        inner_instruction = (
-            "- 내적 발화 초안도 함께 생성: emotional_tone(쉼표 구분 감정 태그), "
-            "inner_speech(대화 전후 인간이 느꼈을 정제되지 않은 속마음·망설임), "
-            "hidden_context(직접 말하지 않았지만 AI가 눈치채길 바랐던 숨은 맥락)."
-        )
-        inner_schema = (
-            ',\n  "emotional_tone": "감정1, 감정2",'
-            '\n  "inner_speech": "정제되지 않은 인간의 내적 발화 초안",'
-            '\n  "hidden_context": "숨은 맥락 및 의도 초안"'
+    if lang == "en":
+        if include_inner_speech:
+            inner_instruction = (
+                "- Also draft Inner Speech fields: emotional_tone (comma-separated emotion tags), "
+                "inner_speech (unfiltered human thoughts/hesitations before or during the dialogue), "
+                "hidden_context (unspoken context the user wished the AI would notice)."
+            )
+            inner_schema = (
+                ',\n  "emotional_tone": "emotion1, emotion2",'
+                '\n  "inner_speech": "Draft of unfiltered human inner speech",'
+                '\n  "hidden_context": "Draft of hidden context and unspoken intent"'
+            )
+        else:
+            inner_instruction = ""
+            inner_schema = ""
+        system_msg = "Output ONLY a valid English JSON object. Do not include any extra text outside JSON."
+        user_msg = SCENARIO_WRITER_PROMPT_EN.format(
+            date_iso=today_iso,
+            raw_input=raw_input,
+            inner_instruction=inner_instruction,
+            inner_schema=inner_schema,
         )
     else:
-        inner_instruction = ""
-        inner_schema = ""
+        if include_inner_speech:
+            inner_instruction = (
+                "- 내적 발화 초안도 함께 생성: emotional_tone(쉼표 구분 감정 태그), "
+                "inner_speech(대화 전후 인간이 느꼈을 정제되지 않은 속마음·망설임), "
+                "hidden_context(직접 말하지 않았지만 AI가 눈치채길 바랐던 숨은 맥락)."
+            )
+            inner_schema = (
+                ',\n  "emotional_tone": "감정1, 감정2",'
+                '\n  "inner_speech": "정제되지 않은 인간의 내적 발화 초안",'
+                '\n  "hidden_context": "숨은 맥락 및 의도 초안"'
+            )
+        else:
+            inner_instruction = ""
+            inner_schema = ""
+        system_msg = "반드시 한국어 JSON 객체만 출력하세요. 불필요한 설명이나 코드 블록 외 텍스트를 넣지 마세요."
+        user_msg = SCENARIO_WRITER_PROMPT.format(
+            date_iso=today_iso,
+            raw_input=raw_input,
+            inner_instruction=inner_instruction,
+            inner_schema=inner_schema,
+        )
 
     messages = [
-        {
-            "role": "system",
-            "content": "반드시 한국어 JSON 객체만 출력하세요. 불필요한 설명이나 코드 블록 외 텍스트를 넣지 마세요.",
-        },
-        {
-            "role": "user",
-            "content": SCENARIO_WRITER_PROMPT.format(
-                date_iso=today_iso,
-                raw_input=raw_input,
-                inner_instruction=inner_instruction,
-                inner_schema=inner_schema,
-            ),
-        },
+        {"role": "system", "content": system_msg},
+        {"role": "user", "content": user_msg},
     ]
 
     try:
@@ -1065,11 +1154,12 @@ def save_personal_diary(
     wish_for_ai: str = "",
     target_filename: str | None = None,
     convert_with_ai: bool = False,
+    lang: str = "ko",
 ) -> dict[str, Any]:
     """Save a natural-language personal diary entry and optionally convert it via LLM."""
     content_clean = str(content or "").strip()
     if not content_clean:
-        raise ValueError("오늘의 일기 내용을 입력해 주세요.")
+        raise ValueError("Please write your diary entry." if lang == "en" else "오늘의 일기 내용을 입력해 주세요.")
 
     cfg = load_config()
     author = str(cfg.get("defaults", {}).get("author") or "user").strip() or "user"
@@ -1092,7 +1182,8 @@ def save_personal_diary(
             diary_path = diary_dir / f"diary_{date_slug}_{idx:02d}.md"
         mode = "created"
 
-    title_clean = str(title or "").strip() or f"{iso} 나의 하루 일기"
+    default_title = f"{iso} Daily Diary" if lang == "en" else f"{iso} 나의 하루 일기"
+    title_clean = str(title or "").strip() or default_title
     moods = [m.strip() for m in str(mood or "").split(",") if m.strip()]
     moods_yaml = "[" + ", ".join(moods) + "]"
     wish_clean = str(wish_for_ai or "").strip()
@@ -1101,18 +1192,28 @@ def save_personal_diary(
     scenario_result: dict[str, Any] | None = None
 
     if convert_with_ai:
-        combined_raw = (
-            f"[제목] {title_clean}\n"
-            f"[기분/감정] {', '.join(moods) if moods else '미지정'}\n"
-            f"[오늘의 일기]\n{content_clean}\n"
-        )
-        if wish_clean:
-            combined_raw += f"\n[AI 비서에게 바라는 점 / 내 속마음]\n{wish_clean}\n"
+        if lang == "en":
+            combined_raw = (
+                f"[Title] {title_clean}\n"
+                f"[Mood/Emotions] {', '.join(moods) if moods else 'Unspecified'}\n"
+                f"[Daily Diary]\n{content_clean}\n"
+            )
+            if wish_clean:
+                combined_raw += f"\n[Wish for AI Assistant / Inner Thought]\n{wish_clean}\n"
+        else:
+            combined_raw = (
+                f"[제목] {title_clean}\n"
+                f"[기분/감정] {', '.join(moods) if moods else '미지정'}\n"
+                f"[오늘의 일기]\n{content_clean}\n"
+            )
+            if wish_clean:
+                combined_raw += f"\n[AI 비서에게 바라는 점 / 내 속마음]\n{wish_clean}\n"
 
         draft = draft_episode_with_ai(
             raw_input=combined_raw,
             date_iso=iso,
             include_inner_speech=True,
+            lang=lang,
         )
         inner_draft = draft.get("inner_speech_data") or {}
         if wish_clean:
